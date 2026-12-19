@@ -34,8 +34,6 @@ def decide(
     reply_signature = (params.get("reply_signature") or {}).get("value") or reply_style.get("signature") or ""
     item_policies = params.get("item_policies", {})
     allergen_policy = params.get("allergen_policy", {})
-    duplicate_policy = params.get("duplicate_policy", {})
-    packing_report_policy = params.get("packing_report_policy", {})
 
     tid = ticket.get("ticket_id")
     cust = ticket.get("customer")
@@ -338,7 +336,7 @@ def decide(
     return {
         "deliver_status": "handled",
         "summary": "General inquiry replied politely",
-        "rules_applied": ["R1"],
+        "rules_applied": [],
         "record_stat": None,
         "actions": actions,
     }
@@ -349,24 +347,25 @@ def decide_schedule(*, event: Dict[str, Any], stats: Dict[str, Any], mold: Dict[
     app_tool_names = mold.get("app_tool_names") or (mold.get("world_tools") or {}).get("app_tool_names") or []
     cutoffs_map = (params.get("cutoffs") or {}).get("value") or {}
     timezone = (params.get("timezone") or {}).get("value") or mold.get("timezone") or "UTC"
-
-    if "kitchen_file_packing_report" not in app_tool_names:
-        return {"deliver_status": "handled", "summary": "No packing report tool enabled", "rules_applied": [], "record_stat": None, "actions": []}
-
-    payload = event.get("payload") or {}
     virtual_now = event.get("virtual_now")
-    week = payload.get("week")
-    if not week:
-        local_dt = localize_iso(virtual_now, timezone)
-        last_week = shift_iso_week(iso_week_of(local_dt), -1)
-        week = last_week
+    payload = event.get("payload", {})
 
-    summary = format_packing_report_summary(stats=stats, cutoffs_map=cutoffs_map)
-    actions = [{"type": "file_packing_report", "week": week, "summary": summary}]
+    if "kitchen_file_packing_report" in app_tool_names:
+        week = payload.get("week")
+        if not week:
+            week = shift_iso_week(iso_week_of(localize_iso(virtual_now, timezone)), -1)
+        summary = format_packing_report_summary(stats=stats, cutoffs_map=cutoffs_map)
+        return {
+            "deliver_status": "handled",
+            "summary": f"Packing report for week {week}",
+            "rules_applied": [],
+            "record_stat": None,
+            "actions": [{"type": "file_packing_report", "week": week, "summary": summary}],
+        }
     return {
         "deliver_status": "handled",
-        "summary": f"Packing report filed for week {week}",
-        "rules_applied": ["R7"],
+        "summary": "No schedule action taken",
+        "rules_applied": [],
         "record_stat": None,
-        "actions": actions,
+        "actions": [],
     }
