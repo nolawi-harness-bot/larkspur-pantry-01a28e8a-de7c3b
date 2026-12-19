@@ -20,7 +20,7 @@ def decide(
     cutoffs: Dict[str, Any],
     duplicate_tickets: List[str],
     classification: Dict[str, Any],
-    virtual_now: str,
+    virtual_now: Any,
     mold: Dict[str, Any],
 ) -> Dict[str, Any]:
     params = mold.get("params", {})
@@ -29,14 +29,13 @@ def decide(
     valid_statuses = mold.get("valid_ticket_statuses", [])
     app_tool_names = mold.get("app_tool_names") or (mold.get("world_tools") or {}).get("app_tool_names") or []
     default_statuses = params.get("default_statuses", {})
-    cutoffs_map = params.get("cutoffs", {}).get("value") or (cutoffs.get("cutoffs") if isinstance(cutoffs, dict) else {})
-    timezone = params.get("timezone", {}).get("value") or mold.get("timezone") or "UTC"
-    reply_signature = params.get("reply_signature", {}).get("value") or reply_style.get("signature") or ""
+    cutoffs_map = (params.get("cutoffs") or {}).get("value") or (cutoffs.get("cutoffs") if isinstance(cutoffs, dict) else {})
+    timezone = (params.get("timezone") or {}).get("value") or mold.get("timezone") or "UTC"
+    reply_signature = (params.get("reply_signature") or {}).get("value") or reply_style.get("signature") or ""
     item_policies = params.get("item_policies", {})
     allergen_policy = params.get("allergen_policy", {})
     duplicate_policy = params.get("duplicate_policy", {})
     packing_report_policy = params.get("packing_report_policy", {})
-    approval_rules = params.get("approval_rules", [])
 
     tid = ticket.get("ticket_id")
     cust = ticket.get("customer")
@@ -284,7 +283,6 @@ def decide(
             set_status_action(status_escalate),
         ]
 
-        # Build world action if slots present
         world_action: Optional[Dict[str, Any]] = None
         if intent == "skip" and subscription_id and eff_week:
             world_action = {"type": "subscription_skip", "subscription_id": subscription_id, "week": eff_week}
@@ -303,30 +301,28 @@ def decide(
             record_stat = None
 
         if approval_rule:
-            # Request approval with deferred actions including world action + reply + set_status solved
             if world_action:
                 deferred_actions.append(world_action)
             deferred_actions.append({"type": "reply", "ticket_id": tid, "text": build_reply(f"Your {intent} request is approved and will be processed.")})
             deferred_actions.append(set_status_action(status_solved))
             actions.append(build_request_approval(approval_rule, 0, reason, deferred_actions, rejected_actions, record_stat))
-            rules_applied.append("R4")
+            rules_applied.append("R3")
             return {
                 "deliver_status": "deferred",
-                "summary": f"{intent.capitalize()} request deferred for approval",
+                "summary": f"{intent} request deferred for approval",
                 "rules_applied": rules_applied,
                 "record_stat": None,
                 "actions": actions,
             }
         else:
-            # Execute world action directly + reply + set_status solved + record_stat if applicable
             if world_action:
                 actions.append(world_action)
             actions.append({"type": "reply", "ticket_id": tid, "text": build_reply(f"Your {intent} request has been processed.")})
             actions.append(set_status_action(status_solved))
-            rules_applied.append("R1")
+            rules_applied.append("R3")
             return {
                 "deliver_status": "handled",
-                "summary": f"{intent.capitalize()} request processed",
+                "summary": f"{intent} request processed",
                 "rules_applied": rules_applied,
                 "record_stat": record_stat,
                 "actions": actions,
@@ -341,8 +337,8 @@ def decide(
     actions.append({"type": "set_status", "ticket_id": tid, "status": status_solved})
     return {
         "deliver_status": "handled",
-        "summary": "General inquiry replied",
-        "rules_applied": [],
+        "summary": "General inquiry replied politely",
+        "rules_applied": ["R1"],
         "record_stat": None,
         "actions": actions,
     }
@@ -351,32 +347,26 @@ def decide(
 def decide_schedule(*, event: Dict[str, Any], stats: Dict[str, Any], mold: Dict[str, Any]) -> Dict[str, Any]:
     params = mold.get("params", {})
     app_tool_names = mold.get("app_tool_names") or (mold.get("world_tools") or {}).get("app_tool_names") or []
-    cutoffs_map = params.get("cutoffs", {}).get("value") or {}
-    timezone = params.get("timezone", {}).get("value") or mold.get("timezone") or "UTC"
+    cutoffs_map = (params.get("cutoffs") or {}).get("value") or {}
+    timezone = (params.get("timezone") or {}).get("value") or mold.get("timezone") or "UTC"
 
-    packing_report_policy = params.get("packing_report_policy", {})
-    job_kind = packing_report_policy.get("job_kind")
-    tool_name = packing_report_policy.get("tool")
+    if "kitchen_file_packing_report" not in app_tool_names:
+        return {"deliver_status": "handled", "summary": "No packing report tool enabled", "rules_applied": [], "record_stat": None, "actions": []}
 
-    if tool_name and tool_name in app_tool_names and event.get("kind") == job_kind:
-        payload = event.get("payload", {})
-        week = payload.get("week")
-        if not week:
-            virtual_now = event.get("virtual_now") or mold.get("virtual_now")
-            dt = localize_iso(virtual_now, timezone)
-            week = shift_iso_week(iso_week_of(dt), -1)
-        summary = format_packing_report_summary(stats=stats, cutoffs_map=cutoffs_map)
-        return {
-            "deliver_status": "handled",
-            "summary": "Packing report filed",
-            "rules_applied": [],
-            "record_stat": None,
-            "actions": [{"type": "file_packing_report", "week": week, "summary": summary}],
-        }
+    payload = event.get("payload") or {}
+    virtual_now = event.get("virtual_now")
+    week = payload.get("week")
+    if not week:
+        local_dt = localize_iso(virtual_now, timezone)
+        last_week = shift_iso_week(iso_week_of(local_dt), -1)
+        week = last_week
+
+    summary = format_packing_report_summary(stats=stats, cutoffs_map=cutoffs_map)
+    actions = [{"type": "file_packing_report", "week": week, "summary": summary}]
     return {
         "deliver_status": "handled",
-        "summary": "No schedule action taken",
-        "rules_applied": [],
+        "summary": f"Packing report filed for week {week}",
+        "rules_applied": ["R7"],
         "record_stat": None,
-        "actions": [],
+        "actions": actions,
     }
