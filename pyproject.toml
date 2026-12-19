@@ -1,0 +1,4 @@
+[project]
+name = "larkspur-pantry-01a28e8a-de7c3b"
+version = "1.0.0"
+requires-python = ">=3.11"
